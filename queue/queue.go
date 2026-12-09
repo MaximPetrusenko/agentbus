@@ -2904,12 +2904,20 @@ func (q *Queue) End(runnerID, attemptID string, number int, f Finish) (Job, erro
 	return q.Get(team, jobID)
 }
 
-// Waiting reads team's turn and review jobs that no runner has started yet,
-// newest first.
+// Waiting reads team's turn and review jobs whose turn has not started,
+// newest first: queued, taken, or running with no turn yet. A runner starts
+// its attempt before it makes the session's copy, so a job can be running
+// for a minute or more before its turn is (#333).
 func (q *Queue) Waiting(team string) ([]Job, error) {
-	return q.listJobs(`SELECT `+jobCols+` FROM jobs WHERE team = ? AND kind IN ('turn', 'review') AND state IN ('queued', 'taken') AND NOT `+hiddenSQL+`
+	return q.listJobs(`SELECT `+jobCols+` FROM jobs WHERE team = ? AND kind IN ('turn', 'review')
+		AND (state IN ('queued', 'taken') OR (state = 'running' AND `+noTurnCreated+`)) AND NOT `+hiddenSQL+`
 		ORDER BY created DESC, rowid DESC LIMIT ?`, team, MaxQueued)
 }
+
+// noTurnCreated says no attempt of the jobs row has reported its turn
+// started (turn.created).
+const noTurnCreated = `NOT EXISTS (SELECT 1 FROM attempts a JOIN attempt_events e ON e.attempt = a.id
+		WHERE a.job = jobs.id AND e.kind = 'turn.created')`
 
 // NeverStarted reads team's turn and review jobs that ended before their
 // turn started, such as a turn stopped while queued, newest first: those
@@ -2940,8 +2948,7 @@ func (q *Queue) NeverStarted(team, session string, from, to time.Time) ([]Job, e
 // jobs_ended_created from the page's time on, never every job
 // (TestNeverStartedUsesItsIndex).
 var neverStartedWhere = `team = ? AND kind IN ('turn', 'review') AND ended IS NOT NULL AND NOT ` + hiddenSQL + `
-	AND NOT EXISTS (SELECT 1 FROM attempts a JOIN attempt_events e ON e.attempt = a.id
-		WHERE a.job = jobs.id AND e.kind = 'turn.created')`
+	AND ` + noTurnCreated
 
 // neverStartedSQL is NeverStarted's read for where, newest first.
 func neverStartedSQL(where string) string {
