@@ -2909,10 +2909,16 @@ func (q *Queue) End(runnerID, attemptID string, number int, f Finish) (Job, erro
 // its attempt before it makes the session's copy, so a job can be running
 // for a minute or more before its turn is (#333).
 func (q *Queue) Waiting(team string) ([]Job, error) {
-	return q.listJobs(`SELECT `+jobCols+` FROM jobs WHERE team = ? AND kind IN ('turn', 'review')
-		AND (state IN ('queued', 'taken') OR (state = 'running' AND `+noTurnCreated+`)) AND NOT `+hiddenSQL+`
-		ORDER BY created DESC, rowid DESC LIMIT ?`, team, MaxQueued)
+	return q.listJobs(waitingSQL, team, MaxQueued)
 }
+
+// waitingSQL is Waiting's read, which every turn list makes. The state list
+// and the + on kind together make SQLite search jobs_queue for the jobs that
+// have not ended; without either it reads every turn job the team ever had
+// through jobs_message (TestWaitingUsesItsIndex).
+var waitingSQL = `SELECT ` + jobCols + ` FROM jobs WHERE team = ? AND +kind IN ('turn', 'review') AND state IN ('queued', 'taken', 'running')
+	AND (state <> 'running' OR ` + noTurnCreated + `) AND NOT ` + hiddenSQL + `
+	ORDER BY created DESC, rowid DESC LIMIT ?`
 
 // noTurnCreated says no attempt of the jobs row has reported its turn
 // started (turn.created).
